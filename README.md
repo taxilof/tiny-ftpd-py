@@ -9,12 +9,12 @@ Python socket stack.
 
 Sometimes you just need to throw files over the network quickly — embedded
 systems, recovery environments, quick debugging — and pulling in a full FTP
-library is overkill. This single-file server is ~200 lines, easy to read, easy
+library is overkill. This single-file server is ~400 lines, easy to read, easy
 to patch, and easy to deploy.
 
 ## Features
 
-- **Pure stdlib** — `socket`, `os`, `sys`, `threading`. Nothing else.
+- **Pure stdlib** — `socket`, `os`, `sys`, `threading`, `time`. Nothing else.
 - **Python 3.5+ compatible** — runs on musl-based Linux (Alpine, OpenWrt), old distros, etc.
 - **Passive mode** — works behind NAT and with modern FTP clients.
 - **Read + write** — full upload, download, append, directory listing, rename, create, delete.
@@ -95,6 +95,7 @@ All paths are resolved through `resolve()`, which:
 2. Normalizes the result (`os.path.normpath`).
 3. Verifies the result is still under the configured `ROOT`.
 4. Returns `None` (access denied) if the path escapes the root.
+5. Handles cross-drive path errors gracefully (Windows).
 
 ### Logging
 
@@ -163,7 +164,7 @@ persistent service on the Neato D8:
 
 - **`install.sh`** — copies `tiny_ftpd.py` to `/usr/local/bin/` and
   `ftpd.service` to `/etc/systemd/system/`, then enables and starts the
-  service.
+  service. Includes error checking for missing files.
 - **`ftpd.service`** — systemd unit that runs the server on port 2121 with
   root `/`, auto-restarts on failure.
 
@@ -173,6 +174,9 @@ sh install.sh
 
 # Check status
 systemctl status ftpd
+
+# View logs
+journalctl -u ftpd -n 50
 ```
 
 The service is configured with `Restart=on-failure` and `RestartSec=5`,
