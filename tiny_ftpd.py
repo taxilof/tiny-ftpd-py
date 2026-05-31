@@ -7,9 +7,9 @@ import os
 import socket
 import sys
 import threading
+import time
 
 CONTROL_PORT = 2121
-PASSIVE_PORTS = range(30000, 30100)
 BACKLOG = 5
 BUF = 65536
 ROOT = "/"
@@ -54,6 +54,7 @@ class FTPChannel(threading.Thread):
             pass
 
     def resolve(self, path):
+        """Safely resolve a path within ROOT. Returns None if path escapes root."""
         if not path or path == "/":
             return ROOT
         if path.startswith("/"):
@@ -61,18 +62,24 @@ class FTPChannel(threading.Thread):
         else:
             full = os.path.normpath(os.path.join(self.pwd, path))
         # ensure still under ROOT
-        common = os.path.commonpath([os.path.join(ROOT, ""), os.path.join(full, "")])
+        try:
+            common = os.path.commonpath([os.path.join(ROOT, ""), os.path.join(full, "")])
+        except ValueError:
+            # Paths on different drives (Windows)
+            return None
         if common != ROOT:
             return None
         return full.rstrip("/") or "/"
 
     def unix_listing(self, path):
+        """Generate UNIX-style ls -l listing."""
         try:
             entries = sorted(os.listdir(path))
         except OSError:
             return ""
         lines = []
         months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+        now = time.time()
         for e in entries:
             full = os.path.join(path, e)
             try:
@@ -81,17 +88,17 @@ class FTPChannel(threading.Thread):
                 continue
             d = "d" if os.path.isdir(full) else "-"
             r = "rwxrwxrwx"
-            import time as _time
-            lt = _time.localtime(st.st_mtime)
+            lt = time.localtime(st.st_mtime)
             mon = months[lt.tm_mon - 1]
             day = lt.tm_mday
-            if _time.time() - st.st_mtime < 31536000:
+            # Show HH:MM if modified within last year, else show year
+            if now - st.st_mtime < 31536000:
                 ts = "%02d:%02d" % (lt.tm_hour, lt.tm_min)
             else:
                 ts = str(lt.tm_year)
             lines.append("%s%s 1 root root %10d %s %2d %7s %s" % (
                 d, r, st.st_size, mon, day, ts, e))
-        return "\r\n".join(lines) + "\r\n"
+        return "\r\n".join(lines) + "\r\n" if lines else ""
 
     def open_data(self):
         """Wait for a client to connect to our PASV listener."""
@@ -105,6 +112,7 @@ class FTPChannel(threading.Thread):
         return True
 
     def close_data(self):
+        """Close data connection."""
         if self.data_sock:
             try:
                 self.data_sock.close()
@@ -114,6 +122,7 @@ class FTPChannel(threading.Thread):
             self.data_addr = None
 
     def close_passive(self):
+        """Close passive listener socket."""
         if self.passive_listener:
             try:
                 self.passive_listener.close()
@@ -123,6 +132,7 @@ class FTPChannel(threading.Thread):
             self.passive_port = None
 
     def cleanup(self):
+        """Clean up all resources."""
         self.close_data()
         self.close_passive()
         try:
@@ -131,6 +141,7 @@ class FTPChannel(threading.Thread):
             pass
 
     def handle(self):
+        """Main command dispatch loop."""
         self.send("220 TinyFTP ready")
         try:
             for raw in self._readline():
@@ -153,6 +164,7 @@ class FTPChannel(threading.Thread):
             pass
 
     def _readline(self):
+        """Buffered line reader over TCP."""
         while True:
             idx = self.buf.find(b"\n")
             if idx >= 0:
@@ -171,22 +183,27 @@ class FTPChannel(threading.Thread):
     # ---- command handlers ----
 
     def cmd_USER(self, arg):
+        """Set username."""
         self.user = arg
         self.send("331 OK, send password")
 
     def cmd_PASS(self, arg):
+        """Set password (any value accepted)."""
         if self.user:
             self.send("230 Login OK")
         else:
             self.send("503 Send USER first")
 
     def cmd_SYST(self, arg):
+        """Return system type."""
         self.send("215 UNIX Type: L8")
 
     def cmd_PWD(self, arg):
+        """Print working directory."""
         self.send('257 "%s"' % self.pwd)
 
     def cmd_TYPE(self, arg):
+        """Set transfer type (A=ASCII, I=binary)."""
         t = arg.strip().upper()
         if t in ("A", "I"):
             self.transfer_type = t
@@ -195,6 +212,7 @@ class FTPChannel(threading.Thread):
             self.send("504 Not supported")
 
     def cmd_PASV(self, arg):
+        """Enter passive mode."""
         if self.passive_listener:
             self.close_passive()
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -217,6 +235,7 @@ class FTPChannel(threading.Thread):
         self.send("227 Entering Passive Mode (%s,%d,%d)." % (",".join(h), p1, p2))
 
     def cmd_LIST(self, arg):
+        """Directory listing (UNIX ls -l format)."""
         # strip flags like -a, -l, -la etc — take last token as path
         if arg.strip().startswith("-"):
             tokens = arg.split()
@@ -226,6 +245,7 @@ class FTPChannel(threading.Thread):
         self._do_xfer(self._do_list, path)
 
     def cmd_NLST(self, arg):
+        """Name-only listing."""
         if arg.strip().startswith("-"):
             tokens = arg.split()
             path = tokens[-1] if len(tokens) > 1 else ""
@@ -234,15 +254,19 @@ class FTPChannel(threading.Thread):
         self._do_xfer(self._do_nlst, path)
 
     def cmd_RETR(self, arg):
+        """Retrieve (download) a file."""
         self._do_xfer(self._do_retr, arg)
 
     def cmd_STOR(self, arg):
+        """Store (upload) a file."""
         self._do_xfer(self._do_stor, arg)
 
     def cmd_APPE(self, arg):
+        """Append to a file."""
         self._do_xfer(self._do_appe, arg)
 
     def _do_xfer(self, fn, arg):
+        """Generic data transfer wrapper."""
         if not self.passive_listener:
             self.send("425 Use PASV first")
             return
@@ -257,15 +281,18 @@ class FTPChannel(threading.Thread):
             self.close_passive()
 
     def _do_list(self, arg):
+        """Send directory listing."""
         target = self.resolve(arg) if arg else self.pwd
         if target is None or not os.path.isdir(target):
             self.send("550 Not a directory")
             return
         listing = self.unix_listing(target)
-        self.data_sock.sendall(listing.encode("utf-8", errors="replace"))
+        if listing:
+            self.data_sock.sendall(listing.encode("utf-8", errors="replace"))
         self.send("226 Transfer complete")
 
     def _do_nlst(self, arg):
+        """Send name-only listing."""
         target = self.resolve(arg) if arg else self.pwd
         if target is None or not os.path.isdir(target):
             self.send("550 Not a directory")
@@ -278,6 +305,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def _do_retr(self, arg):
+        """Send file contents (download)."""
         target = self.resolve(arg)
         if target is None or not os.path.isfile(target):
             self.send("550 File not found")
@@ -294,6 +322,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def _do_stor(self, arg):
+        """Receive file contents (upload, overwrite)."""
         target = self.resolve(arg)
         if target is None:
             self.send("550 Invalid path")
@@ -320,6 +349,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def _do_appe(self, arg):
+        """Receive file contents (append)."""
         target = self.resolve(arg)
         if target is None:
             self.send("550 Invalid path")
@@ -340,6 +370,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def cmd_CWD(self, arg):
+        """Change working directory."""
         if not arg or arg in (".", "/"):
             self.pwd = ROOT
             self.send("250 CWD OK")
@@ -355,9 +386,11 @@ class FTPChannel(threading.Thread):
             self.send("550 No such directory")
 
     def cmd_CDUP(self, arg):
+        """Go to parent directory."""
         self.cmd_CWD("..")
 
     def cmd_RMD(self, arg):
+        """Remove empty directory."""
         target = self.resolve(arg)
         if target is None or target == ROOT:
             self.send("550 Access denied")
@@ -369,6 +402,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def cmd_DELE(self, arg):
+        """Delete a file."""
         target = self.resolve(arg)
         if target is None:
             self.send("550 Access denied")
@@ -380,6 +414,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def cmd_MKD(self, arg):
+        """Create directory."""
         target = self.resolve(arg)
         if target is None:
             self.send("550 Access denied")
@@ -391,6 +426,7 @@ class FTPChannel(threading.Thread):
             self.send("550 %s" % e)
 
     def cmd_RNFR(self, arg):
+        """Rename: specify source."""
         target = self.resolve(arg)
         if target is None or not os.path.exists(target):
             self.send("550 File not found")
@@ -399,6 +435,7 @@ class FTPChannel(threading.Thread):
         self.send("350 Ready for destination")
 
     def cmd_RNTO(self, arg):
+        """Rename: specify destination."""
         if not self.rnfr:
             self.send("503 Send RNFR first")
             return
@@ -415,6 +452,7 @@ class FTPChannel(threading.Thread):
         self.rnfr = None
 
     def cmd_SIZE(self, arg):
+        """Return file size in bytes."""
         target = self.resolve(arg)
         if target and os.path.isfile(target):
             self.send("213 %d" % os.path.getsize(target))
@@ -422,10 +460,12 @@ class FTPChannel(threading.Thread):
             self.send("550 File not found")
 
     def cmd_QUIT(self, arg):
+        """Close connection."""
         self.send("221 Bye")
 
 
 def main():
+    """TCP listener loop."""
     global ROOT
     port = int(sys.argv[1]) if len(sys.argv) > 1 else CONTROL_PORT
     ROOT = sys.argv[2] if len(sys.argv) > 2 else ROOT
