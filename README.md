@@ -1,4 +1,4 @@
-# tiny-ftp-py
+# tiny-ftpd-py
 
 A minimal, dependency-free FTP server written in pure Python.
 Requires only the standard library — no pip installs, no external packages.
