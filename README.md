@@ -1,0 +1,134 @@
+# tiny-ftp-py
+
+A minimal, dependency-free FTP server written in pure Python.
+Requires only the standard library — no pip installs, no external packages.
+Works on **Python 3.5+**, runs on Linux, macOS, and any system with a working
+Python socket stack.
+
+## Why?
+
+Sometimes you just need to throw files over the network quickly — embedded
+systems, recovery environments, quick debugging — and pulling in a full FTP
+library is overkill. This single-file server is ~200 lines, easy to read, easy
+to patch, and easy to deploy.
+
+## Features
+
+- **Pure stdlib** — `socket`, `os`, `sys`, `threading`. Nothing else.
+- **Python 3.5+ compatible** — runs on musl-based Linux (Alpine, OpenWrt), old distros, etc.
+- **Passive mode** — works behind NAT and with modern FTP clients.
+- **Read + write** — full upload, download, append, directory listing, rename, create, delete.
+- **Multi-threaded** — each connection handled in a daemon thread.
+- **Root-jailed** — all paths are resolved under the configured root directory; path traversal is blocked.
+- **Portable** — single file, single script, zero config files.
+
+## Usage
+
+```bash
+# Default: port 2121, root = /
+python3 tiny_ftpd.py
+
+# Custom port and root directory
+python3 tiny_ftpd.py 2121 /home/user/ftp-share
+
+# Run in background
+nohup python3 tiny_ftpd.py 2121 /tmp/share &
+```
+
+### Arguments
+
+| Arg  | Default | Description                |
+|------|---------|----------------------------|
+| port | `2121`  | Control listener port      |
+| root | `/`     | Root directory for all FTP access |
+
+## Supported FTP Commands
+
+| Command   | Description                          |
+|-----------|--------------------------------------|
+| `USER`    | Set username (any value accepted)    |
+| `PASS`    | Set password (any value accepted)    |
+| `SYST`    | Returns `UNIX Type: L8`              |
+| `PWD`     | Print working directory              |
+| `CWD`     | Change working directory             |
+| `CDUP`    | Go to parent directory               |
+| `TYPE`    | Set transfer type (`A` or `I`)       |
+| `PASV`    | Enter passive mode                   |
+| `LIST`    | Directory listing (UNIX `ls -l` format) |
+| `NLST`    | Name-only listing                    |
+| `RETR`    | Download a file                      |
+| `STOR`    | Upload a file (overwrite)            |
+| `APPE`    | Append to a file                     |
+| `DELE`    | Delete a file                        |
+| `MKD`     | Create a directory                   |
+| `RMD`     | Remove an empty directory            |
+| `RNFR`    | Rename: specify source               |
+| `RNTO`    | Rename: specify destination          |
+| `SIZE`    | Return file size in bytes            |
+| `QUIT`    | Close connection                     |
+
+Any unrecognized command returns `502 Command not implemented`.
+
+## Architecture
+
+```
+tiny_ftpd.py
+├── main()              # TCP listener loop, accepts connections
+└── FTPChannel(thread)  # Per-connection handler
+    ├── _readline()     # Buffered line reader over TCP
+    ├── handle()        # Command dispatch loop
+    ├── resolve()       # Safe path resolution (root-jailed)
+    ├── PASV/TYPE/...   # Individual command handlers
+    ├── _do_retr/stor/appe/list/nlst   # Data transfer functions
+    └── cleanup()       # Socket teardown
+```
+
+The server listens on the configured control port. Each incoming connection spawns
+a new `FTPChannel` thread. Data connections are opened on-demand via passive
+mode (`PASV`) — the server binds a random local port and tells the client where
+to connect.
+
+### Path Safety
+
+All paths are resolved through `resolve()`, which:
+1. Joins relative paths against the current working directory (`pwd`).
+2. Normalizes the result (`os.path.normpath`).
+3. Verifies the result is still under the configured `ROOT`.
+4. Returns `None` (access denied) if the path escapes the root.
+
+### Logging
+
+- **stdout**: connection events, "listening" banner.
+- **stderr**: individual FTP commands (`[CMD] STOR file.txt`).
+
+## Security Notes
+
+This is a **simple tool**, not a hardened production server:
+
+- Authentication accepts any username/password (no real auth).
+- No TLS/SSL support (plain FTP only).
+- Passive mode port is OS-assigned (dynamic), not from a fixed range.
+- Intended for trusted local networks, development, and embedded/recovery use.
+
+If you need TLS, real auth, and hardening — use
+[pyftpdlib](https://github.com/giampaolo/pyftpdlib) or a proper FTP daemon.
+
+## Testing on Embedded Systems
+
+This was originally written for use on resource-constrained devices (e.g.
+the Neato D8 vacuum robot running a musl-based Linux with Python 3.5).
+
+To deploy to a device:
+
+```bash
+# From host, serve the file via HTTP
+python3 -m http.server 8766
+
+# On the device (busybox wget)
+wget -O tiny_ftpd.py http://<host-ip>:8766/tiny_ftpd.py
+python3 tiny_ftpd.py 2121 /tmp
+```
+
+## License
+
+Do whatever you want with it. No warranty.
