@@ -131,4 +131,4 @@ python3 tiny_ftpd.py 2121 /tmp
 
 ## License
 
-Do whatever you want with it. No warranty.
+MIT License — see [LICENSE](LICENSE) for details.
