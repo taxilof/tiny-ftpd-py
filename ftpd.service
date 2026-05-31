@@ -1,0 +1,12 @@
+[Unit]
+Description=Neato FTP Server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/tiny_ftpd.py 2121 /
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

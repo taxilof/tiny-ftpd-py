@@ -118,7 +118,7 @@ If you need TLS, real auth, and hardening — use
 This was originally written for use on resource-constrained devices (e.g.
 the Neato D8 vacuum robot running a musl-based Linux with Python 3.5).
 
-To deploy to a device:
+### Quick Deploy (HTTP)
 
 ```bash
 # From host, serve the file via HTTP
@@ -128,6 +128,28 @@ python3 -m http.server 8766
 wget -O tiny_ftpd.py http://<host-ip>:8766/tiny_ftpd.py
 python3 tiny_ftpd.py 2121 /tmp
 ```
+
+### Systemd Service (Neato D8)
+
+The repository includes two convenience files for running tiny-ftpd as a
+persistent service on the Neato D8:
+
+- **`install.sh`** — copies `tiny_ftpd.py` to `/usr/local/bin/` and
+  `ftpd.service` to `/etc/systemd/system/`, then enables and starts the
+  service.
+- **`ftpd.service`** — systemd unit that runs the server on port 2121 with
+  root `/`, auto-restarts on failure.
+
+```bash
+# On the Neato (after copying the files)
+sh install.sh
+
+# Check status
+systemctl status ftpd
+```
+
+The service is configured with `Restart=on-failure` and `RestartSec=5`,
+so it comes back automatically after crashes or unexpected exits.
 
 ## License
 
