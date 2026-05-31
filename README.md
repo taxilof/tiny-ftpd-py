@@ -113,6 +113,33 @@ This is a **simple tool**, not a hardened production server:
 If you need TLS, real auth, and hardening — use
 [pyftpdlib](https://github.com/giampaolo/pyftpdlib) or a proper FTP daemon.
 
+## Mounting with curlftpfs
+
+On a Linux host you can mount the FTP server as a local filesystem using
+`curlftpfs` (FUSE). This makes the remote device appear as a regular directory.
+
+```bash
+# Install curlftpfs
+sudo apt install curlftpfs   # Debian/Ubuntu
+
+# Create mount point and mount (read-write)
+mkdir -p /mnt/neato-ftp
+curlftpfs -o allow_other ftp://<device-ip>:2121 /mnt/neato-ftp
+
+# Read-only mount
+fusermount -u /mnt/neato-ftp
+curlftpfs -o allow_other,ro ftp://<device-ip>:2121 /mnt/neato-ftp
+
+# Unmount
+fusermount -u /mnt/neato-ftp
+```
+
+Once mounted, the full remote filesystem is accessible as a regular directory:
+navigate, read, write, copy files — all through standard shell commands.
+
+> **Note:** Uses plain FTP with no authentication. Suitable only on trusted
+> local networks.
+
 ## Testing on Embedded Systems
 
 This was originally written for use on resource-constrained devices (e.g.
